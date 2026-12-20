@@ -2,6 +2,7 @@ package com.example.ecommercewebapp.filter;
 
 import jakarta.servlet.*;
 import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,10 @@ public class AdminAccessFilter implements Filter {
     private static final Set<String> PROTECTED_PAGES =
             Set.of("/dashboard", "/users", "/products", "/orders", "/analytics");
 
+    // NEW: API routes that must require a real authenticated admin session.
+    private static final Set<String> PROTECTED_API_PREFIXES =
+            Set.of("/api/orders", "/api/users");
+
     @Override
     public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain)
             throws IOException, ServletException {
@@ -38,19 +43,27 @@ public class AdminAccessFilter implements Filter {
         String path = request.getRequestURI();
 
         boolean isAdminPage = PROTECTED_PAGES.contains(path) || path.startsWith("/admin/");
+        boolean isProtectedApi = PROTECTED_API_PREFIXES.stream().anyMatch(path::startsWith);
 
-        if (isAdminPage) {
-            String role = readCookie(request, "role");
+        if (isAdminPage || isProtectedApi) {
+            // Trust the server-side session set at login, not the
+            // client-editable "role" cookie.
+            HttpSession session = request.getSession(false);
+            String role = (session != null) ? (String) session.getAttribute("role") : null;
+
             if (!"admin".equals(role)) {
+                if (isProtectedApi) {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    response.setContentType("application/json");
+                    response.getWriter().write("{\"error\":\"Admin authentication required\"}");
+                    return;
+                }
                 response.sendRedirect("/login?error=" +
                         java.net.URLEncoder.encode("Admin access required", "UTF-8"));
                 return;
             }
         }
 
-        // Everything under /api/** (including /api/users, /api/orders,
-        // /api/products, /api/analytics/**) intentionally passes straight
-        // through with no check at all.
         chain.doFilter(req, res);
     }
 
